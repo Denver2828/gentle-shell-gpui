@@ -1,13 +1,17 @@
 //! The conversation's notice cards (errors, retries, warnings): their text
 //! selects with the pointer and copies as it was written.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::{
     AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, base::TextSelection, point, px,
 };
 use serde_json::json;
 
-use super::{Selectable, SessionView};
+use super::super::SessionEvent;
+use super::{Selectable, SessionView, click};
 
 /// Everything Markdown or HTML would read as markup, a blank line, a tab,
 /// leading and doubled spaces, a CRLF and a line long enough to wrap.
@@ -133,6 +137,60 @@ fn failed_answer_error_copies_as_written(cx: &mut TestAppContext) {
         ],
     );
     assert_eq!(copy_card(&view, cx, 0), RAW);
+}
+
+/// An expired login's card copies the sentence it shows, not the refresh
+/// error behind it, and its button still opens the providers screen, before
+/// and right after the text is selected. On a failed answer and on a notice.
+#[gpui::test]
+fn expired_login_copies_as_shown_and_still_signs_in(cx: &mut TestAppContext) {
+    let (view, cx) = selectable_tab(cx);
+    let opened = Rc::new(Cell::new(0));
+    let seen = opened.clone();
+    let _events = cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &SessionEvent, _| {
+            if matches!(event, SessionEvent::OpenProviders) {
+                seen.set(seen.get() + 1);
+            }
+        })
+    });
+    let expired = "OAuth refresh failed for anthropic: body={\"error\": \"invalid_grant\"}; \
+                   stack=Error\n    at postJson (a.js:1:1)";
+    apply(
+        &view,
+        cx,
+        &[
+            json!({"type": "message_start", "message": {"role": "assistant", "content": []}}),
+            json!({"type": "message_end", "message": {"role": "assistant",
+                "stopReason": "error", "errorMessage": expired, "content": []}}),
+            json!({"type": "compaction_end", "errorMessage": expired}),
+        ],
+    );
+    for (card, button) in [
+        ("expired-login-0", "expired-login-sign-in-0"),
+        ("expired-login-1", "expired-login-sign-in-1"),
+    ] {
+        opened.set(0);
+        click(cx, button);
+        assert_eq!(opened.get(), 1, "{button}");
+
+        // The card's first line, from the blank space between its text and
+        // the button: a press on the button selects nothing.
+        let card = cx.debug_bounds(card).unwrap();
+        let from = point(
+            cx.debug_bounds(button).unwrap().left() - px(16.),
+            card.top() + px(18.),
+        );
+        let shown = "Your Anthropic login expired. Sign in again to continue.";
+        assert_eq!(drag(cx, from, card.origin), shown);
+        assert_eq!(copy(cx), shown);
+        assert_eq!(opened.get(), 1, "selecting presses nothing");
+
+        let selected = cx.update(|window, cx| TextSelection::selected_text(window, cx));
+        assert_eq!(selected, shown, "still selected when the button is pressed");
+        click(cx, button);
+        assert_eq!(opened.get(), 2, "{button} after a selection");
+    }
 }
 
 /// A selection begun in an answer takes only the answers it crosses, whether
