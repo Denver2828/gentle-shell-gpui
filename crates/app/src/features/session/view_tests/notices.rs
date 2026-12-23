@@ -186,7 +186,7 @@ fn expired_login_copies_as_shown_and_still_signs_in(cx: &mut TestAppContext) {
         assert_eq!(copy(cx), shown);
         assert_eq!(opened.get(), 1, "selecting presses nothing");
 
-        let selected = cx.update(|window, cx| TextSelection::selected_text(window, cx));
+        let selected = cx.update(TextSelection::selected_text);
         assert_eq!(selected, shown, "still selected when the button is pressed");
         click(cx, button);
         assert_eq!(opened.get(), 2, "{button} after a selection");
